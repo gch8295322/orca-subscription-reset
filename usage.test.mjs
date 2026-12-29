@@ -206,21 +206,28 @@ function tomorrow(posted, boundary, changes = {}) {
   }) }, { generatedAt: posted })
 }
 
-test('日期预告优先于下周，显示整段北京时间和窗口剩余', () => {
+test('仅有日期时按该日结束时刻倒计时，保持单一显示格式', () => {
   const posted = '2026-12-29T00:58:00Z'
   const boundary = '2026-12-30T08:00:00Z'
   const data = parseSchedule(tomorrow(posted, boundary), Date.parse(posted))
   const event = data.events.codex
   assert.equal(event.at, undefined)
   assert.deepEqual(event.window, {start: Date.parse('2026-12-29T08:00Z'), end: at})
-  assert.match(format(acct, data, Date.parse(posted)), /距开始 7小时 2分钟/)
+  assert.equal(format(acct, data, Date.parse(posted)), 'Codex 42% 重置倒计时 1天 7小时 重置于 12月30日 16:00')
   const active = {...data, validUntil:at + 60000}
   const text = format(acct, active, now)
-  assert.equal(text,'Codex 42% 重置窗口 12月29日 16:00–12月30日 16:00 · 窗口剩余 21小时 30分钟')
+  assert.equal(text,'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
+  assert.doesNotMatch(text, /窗口|距开始|–|5h/)
   assert.ok(text.length <= 64)
   assert.match(format(acct, active, at), /重置于 12月31日/)
   assert.match(format({...acct,reset:now+60000}, active, now), /重置于 12月29日 18:31/)
   assert.match(format(acct, data, now), /重置于 12月31日/)
+})
+
+test('即使数据源给出日内估值，仍以当天结束为准', () => {
+  const posted = '2026-12-29T00:58:00Z'
+  const data = parseSchedule(tomorrow(posted, '2026-12-29T23:15:00Z'), Date.parse(posted))
+  assert.match(format(acct, data, Date.parse(posted)), /12月30日 16:00$/)
 })
 
 test('按太平洋时区处理夏令时变化与跨年', () => {
