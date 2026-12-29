@@ -1,55 +1,120 @@
-const PAGE = 'https://www.tsalon.tech/en/whenreset/'
-export const PERIOD = 15 * 60000
-export const MAX_AGE = 2 * 3600000
+const ENDPOINT = 'https://data.whenreset.dev/resets.json'
+const PROVIDERS = { codex: 'codex', claude: 'claude', antigravity: 'gemini' }
+export const PERIOD = 15 * 60_000
+const MAX_AGE = 2 * 3600_000
+const TIMEOUT = 12_000
 
-function parseTime(value) {
-  const time = Date.parse(value.replace(' ', 'T') + ':00+08:00')
-  if (!Number.isFinite(time) ||
-      new Date(time + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') !== value)
-    throw Error('Invalid date')
-  return time
+function utc(raw) {
+  if (typeof raw !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(raw)) return NaN
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === raw.slice(0, 19) ? ms : NaN
 }
 
-export function nextReset(html, now = Date.now()) {
-  const stamp = /WhenReset\.dev Event Records · Read at (\d{4}-\d\d-\d\d \d\d:\d\d) \(UTC\+8\)/.exec(html)
-  if (!stamp) throw Error('Unknown page')
-  const built = parseTime(stamp[1])
-  if (now - built >= MAX_AGE || built > now + 300000) throw Error('Expired')
-  // Never use the historical reference point or another provider's daily schedule.
-  const section = html.split('<div id="section-codex"')
-  if (section.length !== 2) throw Error('Missing Codex section')
-  const block = section[1].split('<div id="section-')[0]
-  if (!block.includes('class="event-readout"')) throw Error('Incomplete page')
-  const header = block.split('class="event-readout"')[0]
-  const banners = header.split('class="alert-banner"').slice(1)
-  const events = []
-  for (const banner of banners) {
-    const title = /class="alert-title">([^<]+)</.exec(banner)?.[1]
-    if (!title || !/\bCodex\b/i.test(title) || !/\breset\b/i.test(title) ||
-        /\b(card|cards|prediction|estimate|cancelled|canceled)\b/i.test(title)) continue
-    const meta = /class="alert-meta">Scheduled in the source: (\d{4}-\d\d-\d\d \d\d:\d\d) \(UTC\+8\)</.exec(banner)
-    if (!meta) continue
-    const at = parseTime(meta[1])
-    if (at <= now) continue
-    const source = /href="(https:\/\/x\.com\/\w+\/status\/\d+)"/.exec(banner)?.[1] ?? PAGE
-    const scope = /Scope: ([^<|]{1,70})/.exec(banner)?.[1]?.trim() || '范围不明'
-    events.push({ at, source, scope })
+// A watch is a public announcement, not a historical event, a card or a forecast.
+function announcement(row, provider, now) {
+  if (!row || row.open !== true || row.type !== 'reset' ||
+      row.silent || row.provisional || row.cancelled || row.canceled ||
+      (row.provider && row.provider !== provider)) return null
+  const at = utc(row.scheduledAt)
+  if (!(at > now) || row.scheduledAtEstimated !== false) return null
+  if (row.expiresAt != null && !(utc(row.expiresAt) > now)) return null
+  const source = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/\w+\/status\/\d+$/.test(row.url)
+    ? row.url : 'https://whenreset.dev/' + provider
+  const scope = typeof row.scope === 'string' && row.scope && row.scope !== 'unknown'
+    ? row.scope : '范围不明'
+  return { at, scope, source }
+}
+
+export function parseSchedule(text, now = Date.now()) {
+  const data = JSON.parse(text)
+  const built = utc(data.generatedAt)
+  if (data.dataSchemaVersion !== 'public-api-1' || data.source !== 'live' ||
+      !data.watch || typeof data.watch !== 'object' || Array.isArray(data.watch) ||
+      !Number.isFinite(built) || built > now + 300_000 || now - built >= MAX_AGE)
+    throw Error('Invalid or stale WhenReset response')
+  const validUntil = Math.min(built + MAX_AGE, now + PERIOD + TIMEOUT + 10_000,
+    data.expiresAt == null ? Infinity : utc(data.expiresAt))
+  if (!(validUntil > now)) throw Error('Expired WhenReset response')
+  const events = {}
+  for (const [id, provider] of Object.entries(PROVIDERS)) {
+    events[id] = announcement(data.watch[provider], provider, now)
   }
-  return { built, event: events.sort((a, b) => a.at - b.at)[0] ?? null }
+  return { built, validUntil, events }
 }
 
 export async function download(signal) {
-  const res = await fetch(PAGE, {
+  const res = await fetch(ENDPOINT, {
     method: 'GET', signal, redirect: 'error', credentials: 'omit',
     referrerPolicy: 'no-referrer', cache: 'no-store',
   })
-  if (res.status !== 200 || !res.body) throw Error('Unavailable')
-  let bytes = 0, html = ''
+  if (res.status !== 200 || !res.body) {
+    const err = Error('WhenReset unavailable')
+    const retry = res.headers.get('retry-after')
+    if (retry) err.retryAt = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry)
+    await res.body?.cancel()
+    throw err
+  }
+  let bytes = 0, text = ''
   const decoder = new TextDecoder('utf-8', { fatal: true })
   for await (const chunk of res.body) {
     bytes += chunk.byteLength
-    if (bytes > 512 * 1024) throw Error('Response too large')
-    html += decoder.decode(chunk, { stream: true })
+    if (bytes > 1024 * 1024) throw Error('Response too large')
+    text += decoder.decode(chunk, { stream: true })
   }
-  return html + decoder.decode()
+  return text + decoder.decode()
+}
+
+// One cache for all services. An unavailable feed never blocks local readings.
+export function scheduleCache({ load = download, now = Date.now, clock = globalThis } = {}) {
+  let pending, deadline, schedule
+  let nextRequest = 0, failures = 0
+
+  function clear() {
+    clock.clearTimeout(deadline)
+    pending?.abort()
+    pending = undefined
+    schedule = undefined
+  }
+
+  async function refresh() {
+    const controller = new AbortController()
+    pending = controller
+    deadline = clock.setTimeout(() => controller.abort(), TIMEOUT)
+    try {
+      const text = await load(controller.signal)
+      if (pending !== controller) return
+      controller.signal.throwIfAborted()
+      const time = now()
+      const next = parseSchedule(text, time)
+      if (schedule && next.built < schedule.built) throw Error('Older snapshot')
+      schedule = next
+      failures = 0
+      nextRequest = Math.max(time + 300_000, Math.min(time + PERIOD, next.validUntil))
+    } catch (error) {
+      if (pending !== controller) return
+      schedule = undefined
+      failures = Math.min(failures + 1, 3)
+      nextRequest = Math.max(now() + PERIOD * 2 ** failures, Number(error?.retryAt) || 0)
+    } finally {
+      if (pending === controller) {
+        clock.clearTimeout(deadline)
+        pending = undefined
+      }
+    }
+  }
+
+  function poll(enabled) {
+    if (!enabled) {
+      clear()
+      return null
+    }
+    const time = now()
+    if (!pending && time >= nextRequest) {
+      nextRequest = time + 300_000
+      void refresh()
+    }
+    return schedule?.validUntil > time ? schedule : null
+  }
+
+  return { poll, clear }
 }

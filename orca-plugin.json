@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "subscription-reset",
   "name": "Subscription Reset",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "在左下角显示 Codex、Claude 或 Antigravity 的周用量与重置倒计时，按北京时间显示月日和时分。",
   "engines": {
     "orca": ">=1.4.300"
@@ -54,9 +54,9 @@
       {
         "key": "announcements",
         "type": "boolean",
-        "title": "参考 Codex 公开重置预告",
+        "title": "参考公开重置预告",
         "default": true,
-        "description": "每 15 分钟查询 T Salon，与账户重置时间取较早者。关闭后仅使用本机记录。"
+        "description": "每 15 分钟查询 WhenReset，按服务选择明确预告与账户时间中较早者。关闭后仅使用本机记录。"
       }
     ]
   }

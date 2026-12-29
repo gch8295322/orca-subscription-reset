@@ -48,7 +48,7 @@ export function format(account, schedule, now, id = 'codex') {
   const expired = account && ((account.reset && account.reset <= now) ||
     (!account.reset && now - account.at > 86400000))
   const percent = !account ? '获取失败' : expired ? '已过期' : account.used + '%'
-  const advertised = id === 'codex' && schedule && now < schedule.validUntil ? schedule.event?.at : null
+  const advertised = schedule && now < schedule.validUntil ? schedule.events[id]?.at : null
   const end = Math.min(...[account?.reset, advertised].filter(time => time > now))
   const label = providers[id].name + ' ' + percent
   if (!Number.isFinite(end)) return account && !expired ? label + ' 重置时间获取失败' : label

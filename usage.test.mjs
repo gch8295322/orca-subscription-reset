@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate as flush } from 'node:timers/promises'
 import { dateTime, duration, format, weekly } from './usage.mjs'
 import { start } from './main.mjs'
-import { download, nextReset, PERIOD } from './schedule.mjs'
+import { download, parseSchedule, PERIOD } from './schedule.mjs'
 
 const now = Date.parse('2026-12-29T18:30:00+08:00')
 const at = Date.parse('2026-12-30T16:00:00+08:00')
@@ -16,15 +16,16 @@ const snapshot = (used = 42) => ({
   }
 })
 const acct = weekly(snapshot(), now)
-const page = body => `WhenReset.dev Event Records · Read at 2026-12-29 18:29 (UTC+8)
-<div id="section-codex" class="provider-section active">${body}
-<div class="event-readout">Historical Cadence Reference 2026-12-30 08:20</div>
-<div id="section-claude"><div class="alert-banner"><div class="alert-title">Codex preview: reset</div>
-<div class="alert-meta">Scheduled in the source: 2026-12-30 05:00 (UTC+8)</div>`
-const banner = (time, what='reset') => `<div class="alert-banner"><div class="alert-title">Codex preview: ${what}</div>
-<div class="alert-meta">Scheduled in the source: ${time} (UTC+8)</div>`
-const html = page(banner('2026-12-30 16:00'))
-const ad = { event: { at }, validUntil: now + PERIOD }
+const watch = (time, extra = {}) => ({
+  open: true, type: 'reset', scheduledAt: new Date(time).toISOString(),
+  scheduledAtEstimated: false, scope: 'all', url: 'https://x.com/example/status/12', ...extra,
+})
+const feed = (rows, extra = {}) => JSON.stringify({
+  dataSchemaVersion: 'public-api-1', generatedAt: new Date(now).toISOString(),
+  source: 'live', watch: rows, ...extra,
+})
+const json = feed({ codex: watch(at) })
+const ad = parseSchedule(json, now)
 
 test('只用本机默认 Codex 的周读数', () => {
   assert.equal(acct.used, 42)
@@ -34,13 +35,38 @@ test('只用本机默认 Codex 的周读数', () => {
   assert.equal(weekly(bad, now), null)
   for (const p of [-1, 101, null, '40']) assert.equal(weekly(snapshot(p), now), null)
 })
-test('只认 Codex 的明确未来计划，按时间排序', () => {
-  const items = ['2026-12-31 08:00','2026-12-29 06:00','2026-12-30 16:00'].map(t=>banner(t))
-  assert.equal(nextReset(page(items.join('')), now).event.at, at)
-  assert.equal(nextReset(page(banner('2026-12-29 19:00','reset card')), now).event, null)
-  assert.equal(nextReset(page(''), now).event, null)
-  assert.throws(() => nextReset(html, now + 7200000))
-  assert.throws(() => nextReset('<html></html>', now))
+test('三家已公布的未来重置各自生效，保留范围与原帖', () => {
+  const data = parseSchedule(feed({
+    codex: watch(at), claude: watch(at - 60000, {scope:'unknown'}), gemini: watch(now + 60000),
+  }), now)
+  assert.equal(data.events.codex.at, at)
+  assert.equal(data.events.claude.scope, '范围不明')
+  assert.equal(data.events.antigravity.source, 'https://x.com/example/status/12')
+  assert.match(format(acct, data, now, 'claude'), /12月30日 15:59/)
+  assert.match(format(acct, data, now, 'antigravity'), /12月29日 18:31/)
+  assert.match(format({...acct, reset:now + 30000}, data, now, 'claude'), /12月29日 18:30/)
+})
+
+test('拒绝估算、历史、无时区、作废和卡片，按服务隔离', () => {
+  for (const invalid of [
+    {open:false}, {type:'card'}, {silent:true}, {provisional:true}, {cancelled:true},
+    {scheduledAtEstimated:true}, {scheduledAtEstimated:undefined},
+    {scheduledAt:'2026-12-30T16:00:00'}, {scheduledAt:'2026-02-31T00:00:00Z'},
+    {scheduledAt:new Date(now).toISOString()}, {provider:'gemini'},
+  ]) {
+    const data = parseSchedule(feed({claude:watch(at,invalid),gemini:watch(at)}),now)
+    assert.equal(data.events.claude, null)
+    assert.equal(data.events.antigravity.at, at)
+  }
+  const data = parseSchedule(feed({codex:null},{stats:{codex:{estimatedNextAt:at}}}),now)
+  assert.equal(data.events.codex, null)
+})
+
+test('无效或过期接口响应不能成为公开计划', () => {
+  assert.throws(() => parseSchedule(json, now + 7200000))
+  assert.throws(() => parseSchedule(feed({}, {expiresAt:new Date(now).toISOString()}),now))
+  assert.throws(() => parseSchedule(feed({}, {source:'offline'}),now))
+  assert.throws(() => parseSchedule('<json></json>', now))
 })
 test('优先较早的公开预告，保持原有倒计时格式和北京时间', () => {
   assert.equal(format(acct, ad, now),'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
@@ -50,7 +76,7 @@ test('优先较早的公开预告，保持原有倒计时格式和北京时间',
 })
 test('账户时间更近时优先账户，公开计划无效或过期时回到账户', () => {
   assert.equal(format({ ...acct, reset: now + 60_000 }, ad, now), 'Codex 42% 重置倒计时 1分钟 重置于 12月29日 18:31')
-  for (const row of [null, { ...ad, validUntil: now }, { ...ad, event: { at: now - 1 } }])
+  for (const row of [null, { ...ad, validUntil: now }, { ...ad, events: {codex: { at: now - 1 }} }])
     assert.equal(format(acct, row, now),'Codex 42% 重置倒计时 1天 21小时 重置于 12月31日 16:00')
   assert.match(format(null, null, now), /获取失败/)
   assert.match(format({ ...acct, reset: now }, null, now), /已过期/)
@@ -61,15 +87,15 @@ test('北京时间跨日、跨年、午夜不显示 24 点', () => {
 })
 test('只发送无凭据的固定公开 GET', async t => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(url, 'https://www.tsalon.tech/en/whenreset/')
+    assert.equal(url, 'https://data.whenreset.dev/resets.json')
     assert.equal(options.method, 'GET')
     assert.equal(options.credentials, 'omit')
     assert.equal(options.redirect, 'error')
     assert.equal(options.body, undefined)
     assert.equal(options.headers, undefined)
-    return new Response(html)
+    return new Response(json)
   })
-  assert.equal(await download(new AbortController().signal), html)
+  assert.equal(await download(new AbortController().signal), json)
 })
 
 test('Claude 和 Antigravity 使用各自的本机时间，不受 Codex 预告影响', () => {
@@ -123,10 +149,10 @@ function fixture(settings, load) {
   }
 }
 
-test('偏好即时生效，关闭预告或 Codex 后不再请求网络', async () => {
+test('偏好即时生效，关闭预告后停止联网，单独开启 Antigravity 也可联网', async () => {
   let calls = 0
   const settings = { announcements: false }
-  const h = fixture(settings, async () => { calls++; return html })
+  const h = fixture(settings, async () => { calls++; return json })
   await flush()
   assert.equal(calls, 0)
   assert.match(h.updates.get('codex').text, /12月31日/)
@@ -134,7 +160,7 @@ test('偏好即时生效，关闭预告或 Codex 后不再请求网络', async (
   settings.antigravity = true
   settings.announcements = true
   await h.poll(10000)
-  assert.equal(calls, 0)
+  assert.equal(calls, 1)
   assert.equal(h.updates.get('codex').visible, false)
   assert.match(h.updates.get('antigravity').text, /Antigravity 84%/)
   h.stop()
@@ -145,7 +171,7 @@ test('更新百分比与倒计时，网络失败时切回账户时间', async ()
   let calls = 0
   const h = fixture({}, async () => {
     if (++calls > 1) throw Error('offline')
-    return html
+    return json
   })
   await flush()
   await h.poll(60000, 43)
@@ -154,6 +180,7 @@ test('更新百分比与倒计时，网络失败时切回账户时间', async ()
   assert.deepEqual(Object.keys(item).sort(), ['id', 'text', 'visible'])
   await h.poll(PERIOD)
   assert.equal(calls, 2)
+  await h.poll(10000)
   assert.match(h.updates.get('codex').text, /12月31日/)
   h.stop()
   assert.equal(h.jobs.size, 0)
