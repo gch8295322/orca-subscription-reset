@@ -1,0 +1,13 @@
+.orca/
+node_modules/
+.env
+.env.*
+*.log
+*.local
+*.bak
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+coverage/
+orca-usage-readings.json

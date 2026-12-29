@@ -1,0 +1,56 @@
+import { lstat, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const beijing = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Shanghai', hourCycle: 'h23', month: 'numeric', day: 'numeric',
+  hour: '2-digit', minute: '2-digit',
+})
+export function dateTime(ms) {
+  const p = Object.fromEntries(beijing.formatToParts(ms).map(({type, value}) => [type, value]))
+  return Number(p.month) + '月' + Number(p.day) + '日 ' + p.hour + ':' + p.minute
+}
+export const providers = {
+  codex: { name: 'Codex', window: 'weekly' },
+  claude: { name: 'Claude', window: 'weekly' },
+  antigravity: { name: 'Antigravity', window: 'gemini-weekly' },
+}
+
+export function weekly(snapshot, now, id = 'codex') {
+  const series = snapshot?.series?.[['local', id, 'default', providers[id].window].join('|')]
+  if (snapshot?.version !== 1 || series?.windowMinutes !== 10080 ||
+      !Array.isArray(series.points)) return null
+  const point = series.points.at(-1)
+  if (!Array.isArray(point) || point.length !== 3) return null
+  const [time, used, reset] = point
+  if (!Number.isSafeInteger(time) || time * 1000 <= now - 14 * 86400000 || time * 1000 > now + 300000 ||
+      !Number.isInteger(used) || used < 0 || used > 100 ||
+      !(reset === null || (Number.isSafeInteger(reset) && reset > 0 && reset < 1e11))) return null
+  return { at: time * 1000, used, reset: reset === null ? null : reset * 1000 }
+}
+
+export async function readLocal() {
+  const file = join(process.env.APPDATA, 'Orca', 'orca-usage-readings.json')
+  const stat = await lstat(file)
+  if (!stat.isFile() || stat.size > 2097152) throw Error('Usage unavailable')
+  return JSON.parse(await readFile(file, 'utf8'))
+}
+
+export function duration(ms) {
+  const minutes = Math.max(1, Math.floor(ms / 60000))
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  if (days) return days + '天' + (hours % 24 ? ' ' + hours % 24 + '小时' : '')
+  if (hours) return hours + '小时' + (minutes % 60 ? ' ' + minutes % 60 + '分钟' : '')
+  return minutes + '分钟'
+}
+
+export function format(account, schedule, now, id = 'codex') {
+  const expired = account && ((account.reset && account.reset <= now) ||
+    (!account.reset && now - account.at > 86400000))
+  const percent = !account ? '获取失败' : expired ? '已过期' : account.used + '%'
+  const advertised = id === 'codex' && schedule && now < schedule.validUntil ? schedule.event?.at : null
+  const end = Math.min(...[account?.reset, advertised].filter(time => time > now))
+  const label = providers[id].name + ' ' + percent
+  if (!Number.isFinite(end)) return account && !expired ? label + ' 重置时间获取失败' : label
+  return label + ' 重置倒计时 ' + duration(end - now) + ' 重置于 ' + dateTime(end)
+}

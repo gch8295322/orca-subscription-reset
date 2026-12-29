@@ -1,0 +1,63 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "subscription-reset",
+  "name": "Subscription Reset",
+  "version": "1.0.0",
+  "description": "在左下角显示 Codex、Claude 或 Antigravity 的周用量与重置倒计时，按北京时间显示月日和时分。",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "contributes": {
+    "statusBarItems": [
+      {
+        "id": "codex",
+        "alignment": "left"
+      },
+      {
+        "id": "claude",
+        "alignment": "left"
+      },
+      {
+        "id": "antigravity",
+        "alignment": "left"
+      }
+    ],
+    "settings": [
+      {
+        "key": "codex",
+        "type": "boolean",
+        "title": "显示 Codex",
+        "default": true
+      },
+      {
+        "key": "claude",
+        "type": "boolean",
+        "title": "显示 Claude",
+        "default": false
+      },
+      {
+        "key": "antigravity",
+        "type": "boolean",
+        "title": "显示 Antigravity（Gemini 周用量）",
+        "default": false,
+        "description": "保留 Orca 原生 Antigravity 采集，避免本地记录停止更新。"
+      },
+      {
+        "key": "announcements",
+        "type": "boolean",
+        "title": "参考 Codex 公开重置预告",
+        "default": true,
+        "description": "每 15 分钟查询 T Salon，与账户重置时间取较早者。关闭后仅使用本机记录。"
+      }
+    ]
+  }
+}

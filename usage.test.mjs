@@ -1,0 +1,173 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate as flush } from 'node:timers/promises'
+import { dateTime, duration, format, weekly } from './usage.mjs'
+import { start } from './main.mjs'
+import { download, nextReset, PERIOD } from './schedule.mjs'
+
+const now = Date.parse('2026-12-29T18:30:00+08:00')
+const at = Date.parse('2026-12-30T16:00:00+08:00')
+const key = 'local|codex|default|weekly'
+const snapshot = (used = 42) => ({
+  version: 1, series: {
+    [key]: { windowMinutes: 10080, points: [[now/1000 - 120, used, at/1000 + 86400]] },
+    'local|codex|default|session': { windowMinutes: 300, points: [[now/1000, 9, now/1000 + 180]] },
+    'local|antigravity|default|gemini-weekly': { windowMinutes: 10080, points: [[now/1000, 84, now/1000 + 120]] },
+  }
+})
+const acct = weekly(snapshot(), now)
+const page = body => `WhenReset.dev Event Records · Read at 2026-12-29 18:29 (UTC+8)
+<div id="section-codex" class="provider-section active">${body}
+<div class="event-readout">Historical Cadence Reference 2026-12-30 08:20</div>
+<div id="section-claude"><div class="alert-banner"><div class="alert-title">Codex preview: reset</div>
+<div class="alert-meta">Scheduled in the source: 2026-12-30 05:00 (UTC+8)</div>`
+const banner = (time, what='reset') => `<div class="alert-banner"><div class="alert-title">Codex preview: ${what}</div>
+<div class="alert-meta">Scheduled in the source: ${time} (UTC+8)</div>`
+const html = page(banner('2026-12-30 16:00'))
+const ad = { event: { at }, validUntil: now + PERIOD }
+
+test('只用本机默认 Codex 的周读数', () => {
+  assert.equal(acct.used, 42)
+  assert.equal(acct.reset, at + 86400000)
+  const bad = snapshot()
+  delete bad.series[key]
+  assert.equal(weekly(bad, now), null)
+  for (const p of [-1, 101, null, '40']) assert.equal(weekly(snapshot(p), now), null)
+})
+test('只认 Codex 的明确未来计划，按时间排序', () => {
+  const items = ['2026-12-31 08:00','2026-12-29 06:00','2026-12-30 16:00'].map(t=>banner(t))
+  assert.equal(nextReset(page(items.join('')), now).event.at, at)
+  assert.equal(nextReset(page(banner('2026-12-29 19:00','reset card')), now).event, null)
+  assert.equal(nextReset(page(''), now).event, null)
+  assert.throws(() => nextReset(html, now + 7200000))
+  assert.throws(() => nextReset('<html></html>', now))
+})
+test('优先较早的公开预告，保持原有倒计时格式和北京时间', () => {
+  assert.equal(format(acct, ad, now),'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
+  assert.equal(duration(90 * 60000), '1小时 30分钟')
+  assert.equal(duration(49 * 3600000), '2天 1小时')
+  assert.equal(duration(1), '1分钟')
+})
+test('账户时间更近时优先账户，公开计划无效或过期时回到账户', () => {
+  assert.equal(format({ ...acct, reset: now + 60_000 }, ad, now), 'Codex 42% 重置倒计时 1分钟 重置于 12月29日 18:31')
+  for (const row of [null, { ...ad, validUntil: now }, { ...ad, event: { at: now - 1 } }])
+    assert.equal(format(acct, row, now),'Codex 42% 重置倒计时 1天 21小时 重置于 12月31日 16:00')
+  assert.match(format(null, null, now), /获取失败/)
+  assert.match(format({ ...acct, reset: now }, null, now), /已过期/)
+})
+test('北京时间跨日、跨年、午夜不显示 24 点', () => {
+  assert.equal(dateTime(Date.parse('2026-12-31T16:00Z')), '1月1日 00:00')
+  assert.equal(dateTime(Date.parse('2026-01-31T16:05Z')), '2月1日 00:05')
+})
+test('只发送无凭据的固定公开 GET', async t => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://www.tsalon.tech/en/whenreset/')
+    assert.equal(options.method, 'GET')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.body, undefined)
+    assert.equal(options.headers, undefined)
+    return new Response(html)
+  })
+  assert.equal(await download(new AbortController().signal), html)
+})
+
+test('Claude 和 Antigravity 使用各自的本机时间，不受 Codex 预告影响', () => {
+  const data = snapshot()
+  data.series['local|claude|default|weekly'] = {
+    windowMinutes: 10080, points: [[now / 1000, 27, at / 1000 + 3600]],
+  }
+  const claude = weekly(data, now, 'claude')
+  const ag = weekly(data, now, 'antigravity')
+  assert.equal(format(claude, ad, now, 'claude'), 'Claude 27% 重置倒计时 22小时 30分钟 重置于 12月30日 17:00')
+  assert.equal(format(ag, ad, now, 'antigravity'), 'Antigravity 84% 重置倒计时 2分钟 重置于 12月29日 18:32')
+})
+
+test('拒绝其他主机、非默认账号与过期记录', () => {
+  const data = snapshot()
+  data.series['local|codex|another|weekly'] = data.series[key]
+  data.series['remote|codex|default|weekly'] = data.series[key]
+  delete data.series[key]
+  assert.equal(weekly(data, now), null)
+  assert.equal(weekly(snapshot(), now + 15 * 86400000), null)
+})
+
+function fixture(settings, load) {
+  const updates = new Map()
+  const jobs = new Map()
+  let time = now
+  let used = 42
+  let seq = 0
+  const clock = {
+    setTimeout(fn, delay) { jobs.set(++seq, {fn, delay}); return seq },
+    clearTimeout(id) { jobs.delete(id) },
+  }
+  const host = {
+    async call(method, params) {
+      if (method === 'settings.get') return { settings }
+      if (method !== 'statusBar.update') throw Error('Unexpected host call')
+      updates.set(params.id, params)
+    },
+  }
+  const stop = start({host}, {clock, now: () => time, read: async () => snapshot(used), load})
+  return {
+    stop, jobs, updates,
+    async poll(elapsed, percent = used) {
+      used = percent
+      const [id, job] = [...jobs].find(([, j]) => j.delay === 10000)
+      jobs.delete(id)
+      time += elapsed
+      await job.fn()
+      await flush()
+    },
+  }
+}
+
+test('偏好即时生效，关闭预告或 Codex 后不再请求网络', async () => {
+  let calls = 0
+  const settings = { announcements: false }
+  const h = fixture(settings, async () => { calls++; return html })
+  await flush()
+  assert.equal(calls, 0)
+  assert.match(h.updates.get('codex').text, /12月31日/)
+  settings.codex = false
+  settings.antigravity = true
+  settings.announcements = true
+  await h.poll(10000)
+  assert.equal(calls, 0)
+  assert.equal(h.updates.get('codex').visible, false)
+  assert.match(h.updates.get('antigravity').text, /Antigravity 84%/)
+  h.stop()
+  assert.equal(h.jobs.size, 0)
+})
+
+test('更新百分比与倒计时，网络失败时切回账户时间', async () => {
+  let calls = 0
+  const h = fixture({}, async () => {
+    if (++calls > 1) throw Error('offline')
+    return html
+  })
+  await flush()
+  await h.poll(60000, 43)
+  const item = h.updates.get('codex')
+  assert.equal(item.text, 'Codex 43% 重置倒计时 21小时 29分钟 重置于 12月30日 16:00')
+  assert.deepEqual(Object.keys(item).sort(), ['id', 'text', 'visible'])
+  await h.poll(PERIOD)
+  assert.equal(calls, 2)
+  assert.match(h.updates.get('codex').text, /12月31日/)
+  h.stop()
+  assert.equal(h.jobs.size, 0)
+})
+
+test('停用取消网络请求，后续不再更新', async () => {
+  let signal
+  const h = fixture({}, s => new Promise((resolve, reject) => {
+    signal = s
+    s.addEventListener('abort', () => reject(Error('cancelled')))
+  }))
+  await flush()
+  h.stop()
+  await flush()
+  assert.equal(signal.aborted, true)
+  assert.equal(h.jobs.size, 0)
+})
