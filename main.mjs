@@ -17,13 +17,14 @@ export function start(orca, { load = download, read = readLocal, now = Date.now,
       const { settings } = await orca.host.call('settings.get')
       if (stopped) return
       const enabled = Object.keys(providers).filter(id => settings[id] ?? (id === 'codex'))
+      const style = settings.style
       const schedule = cache.poll(enabled.length > 0 && settings.announcements !== false)
       const snapshot = enabled.length ? await read().catch(() => null) : null
       const time = now()
       for (const id of Object.keys(providers)) {
         if (stopped) return
         const text = enabled.includes(id)
-          ? format(weekly(snapshot, time, id), schedule, time, id) : ''
+          ? format(weekly(snapshot, time, id), schedule, time, id, style) : ''
         if (previous.get(id) === text) continue
         const item = text ? { id, text, visible: true } : { id, visible: false }
         await orca.host.call('statusBar.update', item)

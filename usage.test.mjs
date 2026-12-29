@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as flush } from 'node:timers/promises'
-import { dateTime, duration, format, weekly } from './usage.mjs'
+import { dateTime, duration, format, styles, weekly } from './usage.mjs'
 import { start } from './main.mjs'
 import { download, parseSchedule, PERIOD } from './schedule.mjs'
 
@@ -42,9 +42,9 @@ test('三家已公布的未来重置各自生效，保留范围与原帖', () =>
   assert.equal(data.events.codex.at, at)
   assert.equal(data.events.claude.scope, '范围不明')
   assert.equal(data.events.antigravity.source, 'https://x.com/example/status/12')
-  assert.match(format(acct, data, now, 'claude'), /12月30日 15:59/)
-  assert.match(format(acct, data, now, 'antigravity'), /12月29日 18:31/)
-  assert.match(format({...acct, reset:now + 30000}, data, now, 'claude'), /12月29日 18:30/)
+  assert.match(format(acct, data, now, 'claude'), /12\/30 15:59/)
+  assert.match(format(acct, data, now, 'antigravity'), /12\/29 18:31/)
+  assert.match(format({...acct, reset:now + 30000}, data, now, 'claude'), /12\/29 18:30/)
 })
 
 test('拒绝估算、历史、无时区、作废和卡片，按服务隔离', () => {
@@ -68,22 +68,45 @@ test('无效或过期接口响应不能成为公开计划', () => {
   assert.throws(() => parseSchedule(feed({}, {source:'offline'}),now))
   assert.throws(() => parseSchedule('<json></json>', now))
 })
-test('优先较早的公开预告，保持原有倒计时格式和北京时间', () => {
-  assert.equal(format(acct, ad, now),'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
+test('优先较早的公开预告，默认紧凑格式并保留完整倒计时单位', () => {
+  assert.equal(format(acct, ad, now), 'Codex 42% · 21h30m (12/30 16:00)')
+  assert.equal(format(acct, ad, now, 'codex', 'full'), 'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
   assert.equal(duration(90 * 60000), '1小时 30分钟')
   assert.equal(duration(49 * 3600000), '2天 1小时')
   assert.equal(duration(1), '1分钟')
+  assert.equal(duration(90 * 60000, 'compact'), '1h30m')
+  assert.equal(duration(49 * 3600000, 'compact'), '2d1h')
+  assert.equal(duration(48 * 3600000, 'compact'), '2d')
+  assert.equal(duration(1, 'compact'), '1m')
+  assert.equal(duration(90 * 60000, 'compact-spaced'), '1h 30min')
+  assert.equal(duration(90 * 60000, 'zh-compact'), '1时30分')
+})
+test('支持所有显示样式，未知样式回退到紧凑且长度不超过 64 字符', () => {
+  assert.equal(format(acct, ad, now, 'codex', 'compact'), 'Codex 42% · 21h30m (12/30 16:00)')
+  assert.equal(format(acct, ad, now, 'codex', 'minimal'), 'Codex 42% · 21h30m')
+  assert.equal(format(acct, ad, now, 'codex', 'time'), 'Codex 42% → 12/30 16:00')
+  assert.equal(format(acct, ad, now, 'codex', 'compact-spaced'), 'Codex 42% 21h 30min · 12/30 16:00')
+  assert.equal(format(acct, ad, now, 'codex', 'zh-compact'), 'Codex 42% · 剩21时30分 (12/30 16:00)')
+  assert.equal(format(acct, ad, now, 'codex', 'full'), 'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
+  assert.equal(format(acct, ad, now, 'codex', 'unknown'), 'Codex 42% · 21h30m (12/30 16:00)')
+  const maxAcct = { at: now, used: 100, reset: now + 23 * 3600000 + 59 * 60000 }
+  for (const style of styles) {
+    const text = format(maxAcct, null, now, 'antigravity', style)
+    assert.ok(text.length <= 64, `${style}: ${text}`)
+  }
 })
 test('账户时间更近时优先账户，公开计划无效或过期时回到账户', () => {
-  assert.equal(format({ ...acct, reset: now + 60_000 }, ad, now), 'Codex 42% 重置倒计时 1分钟 重置于 12月29日 18:31')
+  assert.equal(format({ ...acct, reset: now + 60_000 }, ad, now), 'Codex 42% · 1m (12/29 18:31)')
   for (const row of [null, { ...ad, validUntil: now }, { ...ad, events: {codex: { at: now - 1 }} }])
-    assert.equal(format(acct, row, now),'Codex 42% 重置倒计时 1天 21小时 重置于 12月31日 16:00')
+    assert.equal(format(acct, row, now), 'Codex 42% · 1d21h (12/31 16:00)')
   assert.match(format(null, null, now), /获取失败/)
   assert.match(format({ ...acct, reset: now }, null, now), /已过期/)
 })
 test('北京时间跨日、跨年、午夜不显示 24 点', () => {
   assert.equal(dateTime(Date.parse('2026-12-31T16:00Z')), '1月1日 00:00')
   assert.equal(dateTime(Date.parse('2026-01-31T16:05Z')), '2月1日 00:05')
+  assert.equal(dateTime(Date.parse('2026-12-31T16:00Z'), true), '1/1 00:00')
+  assert.equal(dateTime(Date.parse('2026-01-31T16:05Z'), true), '2/1 00:05')
 })
 test('只发送无凭据的固定公开 GET', async t => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -105,8 +128,8 @@ test('Claude 和 Antigravity 使用各自的本机时间，不受 Codex 预告�
   }
   const claude = weekly(data, now, 'claude')
   const ag = weekly(data, now, 'antigravity')
-  assert.equal(format(claude, ad, now, 'claude'), 'Claude 27% 重置倒计时 22小时 30分钟 重置于 12月30日 17:00')
-  assert.equal(format(ag, ad, now, 'antigravity'), 'Antigravity 84% 重置倒计时 2分钟 重置于 12月29日 18:32')
+  assert.equal(format(claude, ad, now, 'claude'), 'Claude 27% · 22h30m (12/30 17:00)')
+  assert.equal(format(ag, ad, now, 'antigravity'), 'Antigravity 84% · 2m (12/29 18:32)')
 })
 
 test('拒绝其他主机、非默认账号与过期记录', () => {
@@ -149,16 +172,20 @@ function fixture(settings, load) {
   }
 }
 
-test('偏好即时生效，关闭预告后停止联网，单独开启 Antigravity 也可联网', async () => {
+test('偏好即时生效，关闭预告后停止联网，切换样式即时更新', async () => {
   let calls = 0
   const settings = { announcements: false }
   const h = fixture(settings, async () => { calls++; return json })
   await flush()
   assert.equal(calls, 0)
-  assert.match(h.updates.get('codex').text, /12月31日/)
+  assert.match(h.updates.get('codex').text, /12\/31/)
+  settings.style = 'minimal'
+  await h.poll(10000)
+  assert.equal(h.updates.get('codex').text, 'Codex 42% · 1d21h')
   settings.codex = false
   settings.antigravity = true
   settings.announcements = true
+  settings.style = 'compact'
   await h.poll(10000)
   assert.equal(calls, 1)
   assert.equal(h.updates.get('codex').visible, false)
@@ -176,12 +203,12 @@ test('更新百分比与倒计时，网络失败时切回账户时间', async ()
   await flush()
   await h.poll(60000, 43)
   const item = h.updates.get('codex')
-  assert.equal(item.text, 'Codex 43% 重置倒计时 21小时 29分钟 重置于 12月30日 16:00')
+  assert.equal(item.text, 'Codex 43% · 21h29m (12/30 16:00)')
   assert.deepEqual(Object.keys(item).sort(), ['id', 'text', 'visible'])
   await h.poll(PERIOD)
   assert.equal(calls, 2)
   await h.poll(10000)
-  assert.match(h.updates.get('codex').text, /12月31日/)
+  assert.match(h.updates.get('codex').text, /12\/31/)
   h.stop()
   assert.equal(h.jobs.size, 0)
 })
@@ -213,21 +240,21 @@ test('仅有日期时按该日结束时刻倒计时，保持单一显示格式',
   const event = data.events.codex
   assert.equal(event.at, undefined)
   assert.deepEqual(event.window, {start: Date.parse('2026-12-29T08:00Z'), end: at})
-  assert.equal(format(acct, data, Date.parse(posted)), 'Codex 42% 重置倒计时 1天 7小时 重置于 12月30日 16:00')
+  assert.equal(format(acct, data, Date.parse(posted)), 'Codex 42% · 1d7h (12/30 16:00)')
   const active = {...data, validUntil:at + 60000}
   const text = format(acct, active, now)
-  assert.equal(text,'Codex 42% 重置倒计时 21小时 30分钟 重置于 12月30日 16:00')
+  assert.equal(text, 'Codex 42% · 21h30m (12/30 16:00)')
   assert.doesNotMatch(text, /窗口|距开始|–|5h/)
   assert.ok(text.length <= 64)
-  assert.match(format(acct, active, at), /重置于 12月31日/)
-  assert.match(format({...acct,reset:now+60000}, active, now), /重置于 12月29日 18:31/)
-  assert.match(format(acct, data, now), /重置于 12月31日/)
+  assert.match(format(acct, active, at), /12\/31 16:00/)
+  assert.match(format({...acct,reset:now+60000}, active, now), /12\/29 18:31/)
+  assert.match(format(acct, data, now), /12\/31 16:00/)
 })
 
 test('即使数据源给出日内估值，仍以当天结束为准', () => {
   const posted = '2026-12-29T00:58:00Z'
   const data = parseSchedule(tomorrow(posted, '2026-12-29T23:15:00Z'), Date.parse(posted))
-  assert.match(format(acct, data, Date.parse(posted)), /12月30日 16:00$/)
+  assert.match(format(acct, data, Date.parse(posted)), /12\/30 16:00\)$/)
 })
 
 test('按太平洋时区处理夏令时变化与跨年', () => {

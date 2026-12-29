@@ -5,15 +5,27 @@ const beijing = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai', hourCycle: 'h23', month: 'numeric', day: 'numeric',
   hour: '2-digit', minute: '2-digit',
 })
-export function dateTime(ms) {
-  const p = Object.fromEntries(beijing.formatToParts(ms).map(({type, value}) => [type, value]))
-  return Number(p.month) + '月' + Number(p.day) + '日 ' + p.hour + ':' + p.minute
+
+function parts(ms) {
+  return Object.fromEntries(beijing.formatToParts(ms).map(({ type, value }) => [type, value]))
 }
+
+export function dateTime(ms, compact = false) {
+  const p = parts(ms)
+  const month = Number(p.month)
+  const day = Number(p.day)
+  return compact
+    ? `${month}/${day} ${p.hour}:${p.minute}`
+    : `${month}月${day}日 ${p.hour}:${p.minute}`
+}
+
 export const providers = {
   codex: { name: 'Codex', window: 'weekly' },
   claude: { name: 'Claude', window: 'weekly' },
   antigravity: { name: 'Antigravity', window: 'gemini-weekly' },
 }
+
+export const styles = ['compact', 'minimal', 'time', 'compact-spaced', 'zh-compact', 'full']
 
 export function weekly(snapshot, now, id = 'codex') {
   const series = snapshot?.series?.[['local', id, 'default', providers[id].window].join('|')]
@@ -35,16 +47,34 @@ export async function readLocal() {
   return JSON.parse(await readFile(file, 'utf8'))
 }
 
-export function duration(ms) {
+export function duration(ms, style = 'full') {
   const minutes = Math.max(1, Math.floor(ms / 60000))
   const hours = Math.floor(minutes / 60)
   const days = Math.floor(hours / 24)
-  if (days) return days + '天' + (hours % 24 ? ' ' + hours % 24 + '小时' : '')
-  if (hours) return hours + '小时' + (minutes % 60 ? ' ' + minutes % 60 + '分钟' : '')
+  const remHours = hours % 24
+  const remMinutes = minutes % 60
+  if (style === 'compact' || style === 'minimal') {
+    if (days) return remHours ? `${days}d${remHours}h` : `${days}d`
+    if (hours) return remMinutes ? `${hours}h${remMinutes}m` : `${hours}h`
+    return `${minutes}m`
+  }
+  if (style === 'compact-spaced') {
+    if (days) return remHours ? `${days}d ${remHours}h` : `${days}d`
+    if (hours) return remMinutes ? `${hours}h ${remMinutes}min` : `${hours}h`
+    return `${minutes}min`
+  }
+  if (style === 'zh-compact') {
+    if (days) return remHours ? `${days}天${remHours}时` : `${days}天`
+    if (hours) return remMinutes ? `${hours}时${remMinutes}分` : `${hours}时`
+    return `${minutes}分`
+  }
+  if (days) return days + '天' + (remHours ? ' ' + remHours + '小时' : '')
+  if (hours) return hours + '小时' + (remMinutes ? ' ' + remMinutes + '分钟' : '')
   return minutes + '分钟'
 }
 
-export function format(account, schedule, now, id = 'codex') {
+export function format(account, schedule, now, id = 'codex', style = 'compact') {
+  const mode = styles.includes(style) ? style : 'compact'
   const expired = account && ((account.reset && account.reset <= now) ||
     (!account.reset && now - account.at > 86400000))
   const percent = !account ? '获取失败' : expired ? '已过期' : account.used + '%'
@@ -54,5 +84,16 @@ export function format(account, schedule, now, id = 'codex') {
   const end = Math.min(...[account?.reset, advertised].filter(time => time > now))
   const label = providers[id].name + ' ' + percent
   if (!Number.isFinite(end)) return account && !expired ? label + ' 重置时间获取失败' : label
-  return label + ' 重置倒计时 ' + duration(end - now) + ' 重置于 ' + dateTime(end)
+  if (mode === 'minimal') return `${label} · ${duration(end - now, 'minimal')}`
+  if (mode === 'time') return `${label} → ${dateTime(end, true)}`
+  if (mode === 'compact-spaced') {
+    return `${label} ${duration(end - now, 'compact-spaced')} · ${dateTime(end, true)}`
+  }
+  if (mode === 'zh-compact') {
+    return `${label} · 剩${duration(end - now, 'zh-compact')} (${dateTime(end, true)})`
+  }
+  if (mode === 'full') {
+    return `${label} 重置倒计时 ${duration(end - now, 'full')} 重置于 ${dateTime(end)}`
+  }
+  return `${label} · ${duration(end - now, 'compact')} (${dateTime(end, true)})`
 }

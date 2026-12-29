@@ -3,9 +3,9 @@
   "manifestVersion": 2,
   "id": "subscription-reset",
   "name": "Subscription Reset",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "license": "MIT",
-  "description": "在左下角显示 Codex、Claude 或 Antigravity 的周用量与重置倒计时，按北京时间显示月日和时分。",
+  "description": "在左下角显示 Codex、Claude 或 Antigravity 的周用量与重置倒计时，按北京时间显示并支持多种精简样式。",
   "engines": {
     "orca": ">=1.4.300"
   },
@@ -51,6 +51,28 @@
         "title": "显示 Antigravity（Gemini 周用量）",
         "default": false,
         "description": "保留 Orca 原生 Antigravity 采集，避免本地记录停止更新。"
+      },
+      {
+        "key": "style",
+        "type": "string",
+        "title": "显示样式",
+        "default": "compact",
+        "enum": [
+          "compact",
+          "minimal",
+          "time",
+          "compact-spaced",
+          "zh-compact",
+          "full"
+        ],
+        "enumLabels": [
+          "紧凑：42% · 3h20m (8/12 16:00)",
+          "极简：42% · 3h20m",
+          "仅时间：42% → 8/12 16:00",
+          "紧凑空格：42% 3h 20min · 8/12 16:00",
+          "中文精简：42% · 剩3时20分 (8/12 16:00)",
+          "完整：42% 重置倒计时 3小时 20分钟 重置于 8月12日 16:00"
+        ]
       },
       {
         "key": "announcements",
