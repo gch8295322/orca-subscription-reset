@@ -34,4 +34,8 @@ Codex 42% 重置倒计时 3小时 20分钟 重置于 8月12日 16:00
 
 `trusted-worker` 以当前用户身份运行。`settings:own` 用于读取插件自身的开关。插件读取 `%APPDATA%\Orca\orca-usage-readings.json`，不读取登录凭据，不上传本地数据，不修改 Orca 安装文件。
 
-开发检查用 `node --test usage.test.mjs` 和 `orca plugin validate .`。插件免费使用。
+开发检查用 `node --test usage.test.mjs` 和 `orca plugin validate .`。
+
+## 许可证
+
+[MIT](LICENSE) · Copyright © 2026 gch8295322
