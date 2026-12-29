@@ -25,7 +25,8 @@ Codex 42% 重置倒计时 3小时 20分钟 重置于 8月12日 16:00
 
 - 每 10 秒读取 Orca 本机默认账户的[用量记录](https://github.com/stablyai/orca/blob/main/src/shared/agent-usage/rate-limits/usage-readings-types.ts)。记录写入可能延迟几分钟。只显示周用量，时间按 `Asia/Shanghai` 换算。
 - 三家共用 [WhenReset 公开接口](https://whenreset.dev/api)，每 15 分钟查询一次。每项只比较本服务的账户时间和明确预告，取较早的未来时间。没有有效预告或网络失败时使用账户时间。关闭“参考公开重置预告”即可完全离线。
-- 只接受有明确时刻的直接重置，排除估算、重置卡和历史事件。缺少本机数据时显示“获取失败”，过期记录显示“已过期”。
+- Codex 预告只说明天时，按发布者的太平洋时间确定日期，换算成北京时间显示整段重置窗口。“窗口剩余”指距离窗口结束的时间。具体重置时刻以最新公告为准。
+- 不把估算时刻、重置卡和历史事件当成预定重置。缺少本机数据时显示“获取失败”，过期记录显示“已过期”。
 
 数据由 [WhenReset](https://whenreset.dev/) 提供。[Codex](https://whenreset.dev/) · [Claude](https://whenreset.dev/claude) · [Antigravity](https://whenreset.dev/gemini) · [原帖与适用范围](https://data.whenreset.dev/resets.json)（见各服务的 `watch` 字段）。
 

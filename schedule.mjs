@@ -10,18 +10,55 @@ function utc(raw) {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === raw.slice(0, 19) ? ms : NaN
 }
 
+const pacific = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: 'numeric', day: 'numeric',
+  hourCycle: 'h23', hour: 'numeric',
+})
+
+function pacificParts(time) {
+  const p = Object.fromEntries(pacific.formatToParts(time).map(x => [x.type, x.value]))
+  return { date: Date.UTC(+p.year, +p.month - 1, +p.day), hour: +p.hour }
+}
+
+// Resolve the two midnights separately. Pacific days can span 23 or 25 hours.
+function midnight(date) {
+  for (const offset of [7, 8]) {
+    const time = date + offset * 3600000
+    const local = pacificParts(time)
+    if (local.date === date && local.hour === 0) return time
+  }
+  return NaN
+}
+
+function codexDay(row, now) {
+  const posted = utc(row.at)
+  if (row.account !== 'thsottiaux' || !(posted <= now) ||
+      !/\bwill reset(?: again)? tomorrow\b/i.test(row.text ?? '')) return null
+  const date = pacificParts(posted).date + 86400000
+  const start = midnight(date)
+  const end = midnight(date + 86400000)
+  // Use the source's estimated timestamp only to check the date, never as an exact reset.
+  const hint = utc(row.scheduledAt)
+  if (!(end > now && start < end && hint >= start && hint <= end)) return null
+  return { start, end }
+}
+
 // A watch is a public announcement, not a historical event, a card or a forecast.
 function announcement(row, provider, now) {
   if (!row || row.open !== true || row.type !== 'reset' ||
       row.silent || row.provisional || row.cancelled || row.canceled ||
       (row.provider && row.provider !== provider)) return null
   const at = utc(row.scheduledAt)
-  if (!(at > now) || row.scheduledAtEstimated !== false) return null
   if (row.expiresAt != null && !(utc(row.expiresAt) > now)) return null
   const source = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/\w+\/status\/\d+$/.test(row.url)
     ? row.url : 'https://whenreset.dev/' + provider
   const scope = typeof row.scope === 'string' && row.scope && row.scope !== 'unknown'
     ? row.scope : '范围不明'
+  if (row.scheduledAtEstimated === true && provider === 'codex') {
+    const window = codexDay(row, now)
+    return window ? { window, scope, source } : null
+  }
+  if (!(at > now) || row.scheduledAtEstimated !== false) return null
   return { at, scope, source }
 }
 

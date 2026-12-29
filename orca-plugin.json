@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "subscription-reset",
   "name": "Subscription Reset",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "在左下角显示 Codex、Claude 或 Antigravity 的周用量与重置倒计时，按北京时间显示月日和时分。",
   "engines": {
     "orca": ">=1.4.300"

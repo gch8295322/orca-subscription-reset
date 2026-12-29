@@ -48,9 +48,16 @@ export function format(account, schedule, now, id = 'codex') {
   const expired = account && ((account.reset && account.reset <= now) ||
     (!account.reset && now - account.at > 86400000))
   const percent = !account ? '获取失败' : expired ? '已过期' : account.used + '%'
-  const advertised = schedule && now < schedule.validUntil ? schedule.events[id]?.at : null
-  const end = Math.min(...[account?.reset, advertised].filter(time => time > now))
+  const event = schedule && now < schedule.validUntil ? schedule.events[id] : null
+  const end = Math.min(...[account?.reset, event?.at].filter(time => time > now))
   const label = providers[id].name + ' ' + percent
+  const window = event?.window
+  if (window && window.end > now && window.end < end) {
+    const range = dateTime(window.start) + '–' + dateTime(window.end)
+    const left = now < window.start ? '距开始 ' + duration(window.start - now)
+      : '窗口剩余 ' + duration(window.end - now)
+    return label + ' 重置窗口 ' + range + ' · ' + left
+  }
   if (!Number.isFinite(end)) return account && !expired ? label + ' 重置时间获取失败' : label
   return label + ' 重置倒计时 ' + duration(end - now) + ' 重置于 ' + dateTime(end)
 }

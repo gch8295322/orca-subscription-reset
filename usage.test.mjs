@@ -198,3 +198,48 @@ test('停用取消网络请求，后续不再更新', async () => {
   assert.equal(signal.aborted, true)
   assert.equal(h.jobs.size, 0)
 })
+
+function tomorrow(posted, boundary, changes = {}) {
+  return feed({ codex: watch(Date.parse(boundary), {
+    account: 'thsottiaux', text: 'We will reset again tomorrow.',
+    at: posted, scheduledAtEstimated: true, ...changes,
+  }) }, { generatedAt: posted })
+}
+
+test('日期预告优先于下周，显示整段北京时间和窗口剩余', () => {
+  const posted = '2026-12-29T00:58:00Z'
+  const boundary = '2026-12-30T08:00:00Z'
+  const data = parseSchedule(tomorrow(posted, boundary), Date.parse(posted))
+  const event = data.events.codex
+  assert.equal(event.at, undefined)
+  assert.deepEqual(event.window, {start: Date.parse('2026-12-29T08:00Z'), end: at})
+  assert.match(format(acct, data, Date.parse(posted)), /距开始 7小时 2分钟/)
+  const active = {...data, validUntil:at + 60000}
+  const text = format(acct, active, now)
+  assert.equal(text,'Codex 42% 重置窗口 12月29日 16:00–12月30日 16:00 · 窗口剩余 21小时 30分钟')
+  assert.ok(text.length <= 64)
+  assert.match(format(acct, active, at), /重置于 12月31日/)
+  assert.match(format({...acct,reset:now+60000}, active, now), /重置于 12月29日 18:31/)
+  assert.match(format(acct, data, now), /重置于 12月31日/)
+})
+
+test('按太平洋时区处理夏令时变化与跨年', () => {
+  for (const [posted, end, hours] of [
+    ['2026-03-07T17:00:00Z','2026-03-09T07:00:00Z',23],
+    ['2026-10-31T17:00:00Z','2026-11-02T08:00:00Z',25],
+    ['2026-12-31T17:00:00Z','2027-01-02T08:00:00Z',24],
+  ]) {
+    const {window} = parseSchedule(tomorrow(posted,end),Date.parse(posted)).events.codex
+    assert.equal(window.end,Date.parse(end))
+    assert.equal(window.end - window.start,hours*3600000)
+  }
+})
+
+test('缺少原文证据、日期矛盾或服务不符时不推算窗口', () => {
+  const posted = '2026-12-29T00:58:00Z'
+  for (const changes of [{account:'other'}, {text:'Maybe tomorrow'}, {type:'card'},
+    {scheduledAt:'2027-01-02T08:00:00Z'}, {at:null}, {provider:'gemini'}]) {
+    const result = parseSchedule(tomorrow(posted,'2026-12-30T08:00:00Z',changes), Date.parse(posted))
+    assert.equal(result.events.codex,null)
+  }
+})
