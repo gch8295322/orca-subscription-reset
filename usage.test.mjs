@@ -269,9 +269,39 @@ test('按太平洋时区处理夏令时变化与跨年', () => {
   }
 })
 
+test('支持非固定措辞的次日或按日重置预告（如 See you tomorrow.）', () => {
+  const posted = '2026-12-31T04:13:28.000Z'
+  const checkNow = Date.parse('2026-12-31T06:40:00.000Z')
+  const payload = feed({
+    codex: watch(Date.parse('2027-01-01T00:00:00.000Z'), {
+      account: 'thsottiaux',
+      text: 'See you tomorrow.',
+      at: posted,
+      scheduledAtEstimated: true,
+    }),
+  }, { generatedAt: '2026-12-31T06:35:17.186Z' })
+  const data = parseSchedule(payload, checkNow)
+  assert.deepEqual(data.events.codex.window, {
+    start: Date.parse('2026-12-31T08:00:00Z'),
+    end: Date.parse('2027-01-01T08:00:00Z'),
+  })
+  const futureAcct = { at: checkNow, used: 12, reset: Date.parse('2027-01-06T01:57:50Z') }
+  assert.equal(format(futureAcct, data, checkNow), 'Codex 12% · 1d1h (1/1 16:00)')
+
+  const dated = parseSchedule(feed({
+    codex: watch(Date.parse('2027-01-02T00:00:00.000Z'), {
+      account: 'thsottiaux',
+      text: 'Another reset coming on Jan 1.',
+      at: posted,
+      scheduledAtEstimated: true,
+    }),
+  }, { generatedAt: '2026-12-31T06:35:17.186Z' }), checkNow)
+  assert.equal(dated.events.codex.window.end, Date.parse('2027-01-02T08:00:00Z'))
+})
+
 test('缺少原文证据、日期矛盾或服务不符时不推算窗口', () => {
   const posted = '2026-12-29T00:58:00Z'
-  for (const changes of [{account:'other'}, {text:'Maybe tomorrow'}, {type:'card'},
+  for (const changes of [{account:'other'}, {text:'Maybe tomorrow'}, {text:''}, {type:'card'},
     {scheduledAt:'2027-01-02T08:00:00Z'}, {at:null}, {provider:'gemini'}]) {
     const result = parseSchedule(tomorrow(posted,'2026-12-30T08:00:00Z',changes), Date.parse(posted))
     assert.equal(result.events.codex,null)

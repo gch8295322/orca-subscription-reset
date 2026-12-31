@@ -30,15 +30,26 @@ function midnight(date) {
   return NaN
 }
 
+const HEDGED = /\b(?:maybe|might|possibly|probably|not sure)\b/i
+
 function codexDay(row, now) {
   const posted = utc(row.at)
-  if (row.account !== 'thsottiaux' || !(posted <= now) ||
-      !/\bwill reset(?: again)? tomorrow\b/i.test(row.text ?? '')) return null
-  const date = pacificParts(posted).date + 86400000
+  const hint = utc(row.scheduledAt)
+  const text = typeof row.text === 'string' ? row.text.trim() : ''
+  if (row.account !== 'thsottiaux' || !(posted <= now) || !Number.isFinite(hint) ||
+      !text || HEDGED.test(text)) return null
+  const postedDay = pacificParts(posted).date
+  let date
+  if (/\btomorrow\b/i.test(text)) {
+    date = postedDay + 86400000
+  } else {
+    const p = pacificParts(hint)
+    date = p.hour === 0 && hint === midnight(p.date) ? p.date - 86400000 : p.date
+    if (date < postedDay || date > postedDay + 7 * 86400000) return null
+  }
   const start = midnight(date)
   const end = midnight(date + 86400000)
   // Use the source's estimated timestamp only to check the date, never as an exact reset.
-  const hint = utc(row.scheduledAt)
   if (!(end > now && start < end && hint >= start && hint <= end)) return null
   return { start, end }
 }
