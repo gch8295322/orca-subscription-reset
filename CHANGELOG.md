@@ -1,5 +1,9 @@
 # 更新记录
 
+## 1.2.2
+
+- 彻底移除对 `text` 文案和固定账号的正则匹配，完全按 WhenReset 接口结构化字段（`open`、`type`、`provisional`、`cancelled`、`scheduledAt`、`scheduledAtEstimated`、`expiresAt`）识别公开重置预告，并同步支持三家服务的按日预告窗口。
+
 ## 1.2.1
 
 - 修复 Codex 公开次日重置预告因措辞正则写死导致漏识别的问题（如 `"See you tomorrow."` 等非固定措辞）。

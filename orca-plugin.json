@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "subscription-reset",
   "name": "Subscription Reset",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "license": "MIT",
   "description": "在左下角显示 Codex、Claude 或 Antigravity 的周用量与重置倒计时，按北京时间显示并支持多种精简样式。",
   "engines": {

@@ -47,12 +47,13 @@ test('三家已公布的未来重置各自生效，保留范围与原帖', () =>
   assert.match(format({...acct, reset:now + 30000}, data, now, 'claude'), /12\/29 18:30/)
 })
 
-test('拒绝估算、历史、无时区、作废和卡片，按服务隔离', () => {
+test('拒绝关闭、卡片、暂定、取消、无时区、过期或服务不符的条目，按服务隔离', () => {
   for (const invalid of [
     {open:false}, {type:'card'}, {silent:true}, {provisional:true}, {cancelled:true},
-    {scheduledAtEstimated:true}, {scheduledAtEstimated:undefined},
+    {canceled:true}, {scheduledAtEstimated:undefined},
     {scheduledAt:'2026-12-30T16:00:00'}, {scheduledAt:'2026-02-31T00:00:00Z'},
     {scheduledAt:new Date(now).toISOString()}, {provider:'gemini'},
+    {expiresAt:new Date(now).toISOString()},
   ]) {
     const data = parseSchedule(feed({claude:watch(at,invalid),gemini:watch(at)}),now)
     assert.equal(data.events.claude, null)
@@ -269,14 +270,16 @@ test('按太平洋时区处理夏令时变化与跨年', () => {
   }
 })
 
-test('支持非固定措辞的次日或按日重置预告（如 See you tomorrow.）', () => {
-  const posted = '2026-12-31T04:13:28.000Z'
+test('按结构化字段识别按日预告，不依赖 text 文案或固定账号', () => {
   const checkNow = Date.parse('2026-12-31T06:40:00.000Z')
   const payload = feed({
     codex: watch(Date.parse('2027-01-01T00:00:00.000Z'), {
-      account: 'thsottiaux',
-      text: 'See you tomorrow.',
-      at: posted,
+      account: 'any_official_account',
+      text: '',
+      at: null,
+      scheduledAtEstimated: true,
+    }),
+    claude: watch(Date.parse('2027-01-02T00:00:00.000Z'), {
       scheduledAtEstimated: true,
     }),
   }, { generatedAt: '2026-12-31T06:35:17.186Z' })
@@ -285,24 +288,15 @@ test('支持非固定措辞的次日或按日重置预告（如 See you tomorrow
     start: Date.parse('2026-12-31T08:00:00Z'),
     end: Date.parse('2027-01-01T08:00:00Z'),
   })
+  assert.equal(data.events.claude.window.end, Date.parse('2027-01-02T08:00:00Z'))
   const futureAcct = { at: checkNow, used: 12, reset: Date.parse('2027-01-06T01:57:50Z') }
   assert.equal(format(futureAcct, data, checkNow), 'Codex 12% · 1d1h (1/1 16:00)')
-
-  const dated = parseSchedule(feed({
-    codex: watch(Date.parse('2027-01-02T00:00:00.000Z'), {
-      account: 'thsottiaux',
-      text: 'Another reset coming on Jan 1.',
-      at: posted,
-      scheduledAtEstimated: true,
-    }),
-  }, { generatedAt: '2026-12-31T06:35:17.186Z' }), checkNow)
-  assert.equal(dated.events.codex.window.end, Date.parse('2027-01-02T08:00:00Z'))
 })
 
-test('缺少原文证据、日期矛盾或服务不符时不推算窗口', () => {
+test('结构化状态无效、已过期或服务不符时不推算窗口', () => {
   const posted = '2026-12-29T00:58:00Z'
-  for (const changes of [{account:'other'}, {text:'Maybe tomorrow'}, {text:''}, {type:'card'},
-    {scheduledAt:'2027-01-02T08:00:00Z'}, {at:null}, {provider:'gemini'}]) {
+  for (const changes of [{open:false}, {provisional:true}, {cancelled:true}, {type:'card'},
+    {scheduledAt:'2026-12-28T08:00:00Z'}, {scheduledAt:null}, {provider:'gemini'}]) {
     const result = parseSchedule(tomorrow(posted,'2026-12-30T08:00:00Z',changes), Date.parse(posted))
     assert.equal(result.events.codex,null)
   }

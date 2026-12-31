@@ -30,28 +30,13 @@ function midnight(date) {
   return NaN
 }
 
-const HEDGED = /\b(?:maybe|might|possibly|probably|not sure)\b/i
-
-function codexDay(row, now) {
-  const posted = utc(row.at)
-  const hint = utc(row.scheduledAt)
-  const text = typeof row.text === 'string' ? row.text.trim() : ''
-  if (row.account !== 'thsottiaux' || !(posted <= now) || !Number.isFinite(hint) ||
-      !text || HEDGED.test(text)) return null
-  const postedDay = pacificParts(posted).date
-  let date
-  if (/\btomorrow\b/i.test(text)) {
-    date = postedDay + 86400000
-  } else {
-    const p = pacificParts(hint)
-    date = p.hour === 0 && hint === midnight(p.date) ? p.date - 86400000 : p.date
-    if (date < postedDay || date > postedDay + 7 * 86400000) return null
-  }
+function dayWindow(at, now) {
+  if (!Number.isFinite(at)) return null
+  const p = pacificParts(at)
+  const date = p.hour === 0 && at === midnight(p.date) ? p.date - 86400000 : p.date
   const start = midnight(date)
   const end = midnight(date + 86400000)
-  // Use the source's estimated timestamp only to check the date, never as an exact reset.
-  if (!(end > now && start < end && hint >= start && hint <= end)) return null
-  return { start, end }
+  return end > now && start < end ? { start, end } : null
 }
 
 // A watch is a public announcement, not a historical event, a card or a forecast.
@@ -60,13 +45,14 @@ function announcement(row, provider, now) {
       row.silent || row.provisional || row.cancelled || row.canceled ||
       (row.provider && row.provider !== provider)) return null
   const at = utc(row.scheduledAt)
+  if (!Number.isFinite(at)) return null
   if (row.expiresAt != null && !(utc(row.expiresAt) > now)) return null
   const source = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/\w+\/status\/\d+$/.test(row.url)
     ? row.url : 'https://whenreset.dev/' + provider
   const scope = typeof row.scope === 'string' && row.scope && row.scope !== 'unknown'
     ? row.scope : '范围不明'
-  if (row.scheduledAtEstimated === true && provider === 'codex') {
-    const window = codexDay(row, now)
+  if (row.scheduledAtEstimated === true) {
+    const window = dayWindow(at, now)
     return window ? { window, scope, source } : null
   }
   if (!(at > now) || row.scheduledAtEstimated !== false) return null
